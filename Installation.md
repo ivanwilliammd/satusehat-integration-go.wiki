@@ -29,7 +29,7 @@ go get github.com/ivanwilliammd/satusehat-integration-go
 Or with a specific version:
 
 ```bash
-go get github.com/ivanwilliammd/satusehat-integration-go@v1.0.0
+go get github.com/ivanwilliammd/satusehat-integration-go/v4@v1.0.0
 ```
 
 Update dependencies:
