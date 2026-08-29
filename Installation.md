@@ -20,16 +20,16 @@ mkdir my-satusehat-app && cd my-satusehat-app
 go mod init my-satusehat-app
 ```
 
-### 2. Fetch the library
+### 2. Install the CLI
 
 ```bash
-go get github.com/ivanwilliammd/satusehat-integration-go
+go install github.com/ivanwilliammd/satusehat-integration-go/v4/cmd/satusehat@v4.11.2
 ```
 
-Or with a specific version:
+### 3. Add as dependency in your project
 
 ```bash
-go get github.com/ivanwilliammd/satusehat-integration-go/v4@v1.0.0
+go get github.com/ivanwilliammd/satusehat-integration-go/v4@v4.11.2
 ```
 
 Update dependencies:
