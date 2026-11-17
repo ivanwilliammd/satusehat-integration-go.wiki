@@ -1,230 +1,268 @@
-# Usage (Go)
+# Usage
 
-## 1. Installation & Setup
+**Bahasa / Language:** [English](#english) · [Bahasa Indonesia](#bahasa-indonesia)
 
-```bash
-go get github.com/ivanwilliammd/satusehat-integration-go
-```
+---
 
-## 2. Environment Configuration
+## English
 
-```env
-SATUSEHAT_ENV=DEV  # DEV | STAGING | PROD
-SATUSEHAT_CLIENT_ID=your_client_id
-SATUSEHAT_CLIENT_SECRET=your_client_secret
-SATUSEHAT_ORGANIZATION_ID=your_org_id
-```
+### The flow that matters
 
-## 3. v1.0.0 Usage Pattern (Recommended)
-
-### Full Example: Create Patient
+A clinical record is always the same walk: **Patient → Encounter → everything else**. Each later resource
+references the id of the one before it, and the server rejects a reference it cannot resolve.
 
 ```go
-package main
-
-import (
-    "context"
-    "fmt"
-    ss "github.com/ivanwilliammd/satusehat-integration-go/src"
-    "github.com/ivanwilliammd/satusehat-integration-go/src/datatype"
-    "github.com/ivanwilliammd/satusehat-integration-go/src/builder"
-)
-
-func main() {
-    ctx := context.Background()
-
-    // 1. Initialize OAuth2 client
-    oauth2 := ss.NewOAuth2Client()
-
-    // 2. Initialize HTTP client
-    client := ss.NewSSRequest(oauth2, ss.SSConfig{
-        Environment:    ss.EnvDEV,
-        OrganizationID:  "your_org_id",
-        MaxRetries:     5,
-    })
-
-    // 3. Build a Patient using PayloadBuilder
-    patient := builder.NewPayloadBuilderPatient().
-        AddIdentifier(datatype.NewIdentifier(
-            datatype.WithIdentifierSystem("http://sys-ids.kemkes.go.id/nik"),
-            datatype.WithIdentifierValue("3312345678901234"),
-            datatype.WithIdentifierUse("official"),
-        )).
-        AddName(datatype.NewHumanName(
-            datatype.WithHumanNameFamily("Sitorus"),
-            datatype.WithHumanNameGiven([]string{"John", "Michael"}),
-            datatype.WithHumanNameUse("official"),
-        )).
-        SetGender("male").
-        SetBirthDate("1990-08-15").
-        SetActive(true).
-        Build()
-
-    // 4. POST to Satu Sehat
-    response := client.Post(ctx, "Patient", patient)
-
-    // 5. Handle response
-    if response.IsSuccess() {
-        patientID := response.GetResourceID()
-        fmt.Printf("Patient created: %s\n", patientID)
-    } else {
-        for _, msg := range response.GetErrorMessages() {
-            fmt.Printf("Error: %s\n", msg)
-        }
-    }
+oauth2, err := ssrequest.NewOAuth2Client(ssrequest.OAuth2Config{Env: "DEV"})
+if err != nil {
+	log.Fatal(err)
 }
-```
+ss := ssrequest.NewSSRequest(oauth2, "", "")
 
-### GET by ID
+// 1. Patient
+patient := builder.NewPatientBuilder().
+	AddIdentifier(&datatype.Identifier{
+		System: "https://fhir.kemkes.go.id/id/nik",
+		Value:  "3312345678901234",
+		Use:    datatype.Ptr("official"),
+	}).
+	AddName(&datatype.HumanName{Family: "Sitorus", Given: []string{"John"}, Use: datatype.Ptr(datatype.HumanNameUse("official"))}).
+	SetGender("male").
+	SetBirthDate("1990-01-15").
+	Build()
 
-```go
-response := client.Get(ctx, "Patient", "abc-123-uuid", nil)
-
-if response.IsSuccess() {
-    body := response.GetBody()
-    fmt.Printf("Patient: %+v\n", body)
+resp := ss.Post("Patient", patient)
+if !resp.IsSuccess() {
+	log.Fatal(resp.GetErrorMessages())
 }
+patientID := resp.GetResourceId()
+
+// 2. Encounter — subject is the Patient id from step 1
+encounter := builder.NewEncounterBuilder().
+	SetStatus("arrived").
+	SetClass(&datatype.Coding{
+		System:  "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+		Code:    "AMB",
+		Display: "ambulatory",
+	}).
+	SetSubject(&datatype.Reference{Reference: "Patient/" + patientID}).
+	SetPeriod(&datatype.Period{Start: datatype.Ptr("2026-11-17T02:00:00+00:00")}). // 09:00 WIB in UTC
+	Build()
+
+encResp := ss.Post("Encounter", encounter)
+encounterID := encResp.GetResourceId()
+
+// 3. Observation — needs both Patient and Encounter
+observation := builder.NewObservationBuilder().
+	SetStatus("final").
+	AddCategory("vital-signs").
+	SetCode("8867-4").
+	SetSubject(&datatype.Reference{Reference: "Patient/" + patientID}).
+	SetEncounter(&datatype.Reference{Reference: "Encounter/" + encounterID}).
+	SetValueQuantity(&datatype.Quantity{
+		Value:  datatype.Ptr(80.0),
+		Unit:   datatype.Ptr("beats/minute"),
+		System: datatype.Ptr("http://unitsofmeasure.org"),
+		Code:   datatype.Ptr("/min"),
+	}).
+	Build()
+
+fmt.Println(ss.Post("Observation", observation).GetResourceId())
 ```
 
-### Search Patients
+`datatype.Ptr` exists for exactly this: optional FHIR fields are pointers, and writing a local variable for
+each one buries the payload.
+
+### Dates are UTC
+
+SATUSEHAT compares timestamps as instants. Jakarta is UTC+7, so a local `09:00` becomes
+`2026-11-17T02:00:00+00:00`. `+07:00` is legal in FHIR but rejected by several rule numbers in practice.
+
+### Searching
 
 ```go
-response := client.Get(ctx, "Patient", "", map[string]string{
-    "name": "Sitorus",
+resp := ss.Get("Patient", map[string]string{
+	"identifier": "https://fhir.kemkes.go.id/id/nik|3312345678901234",
 })
-```
 
-### PUT (Update)
-
-```go
-updated := builder.NewPayloadBuilderPatient().
-    SetNik("3312345678901234").
-    SetName("Sitorus", []string{"John"}, "official").
-    SetGender("male").
-    SetBirthDate("1990-08-15").
-    SetActive(true).
-    Build()
-
-response := client.Put(ctx, "Patient/abc-123-uuid", updated)
-```
-
-### DELETE
-
-```go
-response := client.Delete(ctx, "Encounter/xyz-789", nil)
-```
-
-## 4. Using Individual DataTypes Directly
-
-```go
-import "github.com/ivanwilliammd/satusehat-integration-go/src/datatype"
-
-// Identifier
-identifier := datatype.NewIdentifier(
-    datatype.WithIdentifierSystem("http://sys-ids.kemkes.go.id/nik"),
-    datatype.WithIdentifierValue("3312345678901234"),
-    datatype.WithIdentifierUse("official"),
-)
-
-// HumanName
-name := datatype.NewHumanName(
-    datatype.WithHumanNameFamily("Doe"),
-    datatype.WithHumanNameGiven([]string{"John", "Michael"}),
-    datatype.WithHumanNameUse("official"),
-    datatype.WithHumanNamePrefix([]string{"Dr."}),
-    datatype.WithHumanNameSuffix([]string{"SpPD"}),
-)
-
-// CodeableConcept with multiple codings
-conditionCode := datatype.NewCodeableConcept().
-    AddCoding(datatype.NewCoding(
-        datatype.WithCodingSystem("http://terminology.kemkes.go.id/CodeSystem/clinical-term"),
-        datatype.WithCodingCode("A00.1"),
-        datatype.WithCodingDisplay("Cholera due to Vibrio cholerae 01, biovar eltor"),
-    )).
-    AddCoding(datatype.NewCoding(
-        datatype.WithCodingSystem("http://hl7.org/fhir/sid/icd-10"),
-        datatype.WithCodingCode("A00.1"),
-        datatype.WithCodingDisplay("Cholera due to Vibrio cholerae 01, biovar eltor"),
-    )).
-    SetText("A00.1 - Cholera due to Vibrio cholerae").
-    Build()
-
-// Quantity
-quantity := datatype.NewQuantity(
-    datatype.WithQuantityValue(120.5),
-    datatype.WithQuantityComparator(">="),
-    datatype.WithQuantityUnit("mmHg"),
-    datatype.WithQuantitySystem("http://unitsofmeasure.org"),
-    datatype.WithQuantityCode("mm[Hg]"),
-)
-
-// Reference
-ref := datatype.NewReference(
-    datatype.WithReferenceReference("Patient/abc-123-uuid"),
-    datatype.WithReferenceDisplay("John Doe"),
-)
-
-// Period
-period := datatype.NewPeriod(
-    datatype.WithPeriodStart("2024-01-01T00:00:00Z"),
-    datatype.WithPeriodEnd("2024-12-31T23:59:59Z"),
-)
-```
-
-## 5. Error Handling
-
-```go
-response := client.Post(ctx, "Patient", patient)
-
-if response.IsError() {
-    // Quick message extraction
-    for _, msg := range response.GetErrorMessages() {
-        fmt.Printf("Error: %s\n", msg)
-    }
-
-    // Full body access
-    body := response.GetBody()
-    for _, issue := range body["issue"].([]interface{}) {
-        iss := issue.(map[string]interface{})
-        severity := iss["severity"]       // "error", "warning", "information"
-        code := iss["code"]                // "value", "structure", "required"
-        text := iss["details"].(map[string]interface{})["text"]
-        expression := iss["expression"].([]interface{})[0].(string)
-        fmt.Printf("[%s] %s (at %s)\n", severity, text, expression)
-    }
+if entries, ok := resp.GetBody()["entry"].([]any); ok {
+	for _, e := range entries {
+		resource := e.(map[string]any)["resource"].(map[string]any)
+		fmt.Println(resource["id"])
+	}
 }
 ```
 
-### Common Rule Patterns
-
-| Rule | Path | Fix |
-|------|------|-----|
-| 10001 | `*` | Code not found in codesystem — use approved terminology |
-| 10132 | `Composition.date` | Use format `YYYY-MM-DDThh:mm:ss+00:00`; dates cannot be future or before 2022-08-31 |
-| 10117 | `Encounter.identifier` | Use `http://sys-ids.kemkes.go.id/asik/{org-id}` or `http://sys-ids.kemkes.go.id/sitb/{org-id}` |
-| 10124 | `Encounter.serviceProvider` | Include a valid `serviceProvider` reference |
-| 10134 | `Composition.title` | Text must not be empty |
-| 10254 | `Claim.supportingInfo[*].sequence` | Integer must be sent as unquoted number |
-
-## 6. OAuth2 Token
+`Get` takes the resource path and optional query parameters; paging uses the `next` link, passed whole:
 
 ```go
-oauth2 := ss.NewOAuth2Client()
-token, err := oauth2.Token(ctx)
+next := "https://api-satusehat-dev.dto.kemkes.go.id/fhir-r4/v1/Patient?_getpages=…"
+resp = ss.Get(next)   // a full URL is used as-is
 ```
 
-Token is automatically resolved and refreshed by `SSRequest` on every HTTP call. Manual token access is rarely needed.
+### Updating and deleting
 
-## 7. Retry Behavior
+```go
+ss.Put("Patient/"+patientID, patientWithID)   // replace the whole resource
+ss.Patch("Patient/"+patientID, patchBundle)   // partial update
+ss.Delete("Encounter/" + encounterID)
+```
 
-SSRequest handles retries automatically:
+### Bundles
 
-| Status | Action | Strategy |
-|--------|--------|---------|
-| 401 Unauthorized | Refresh token, retry | Exponential backoff (2^n sec) |
-| 429 Rate Limited | Retry | `Retry-After` header or exponential backoff |
-| 5xx Server Error | Retry | Exponential backoff (2, 4, 8, 16, 32s) |
-| 4xx Client Error | No retry | Return error immediately |
+```go
+bundle := builder.NewBundleBuilder("transaction").
+	AddEntry(patient, "urn:uuid:1").
+	AddEntry(encounter, "urn:uuid:2").
+	Build()
 
-Cap: sleep is capped at 60 seconds. Max retries configurable via `MaxRetries` in config.
+ss.PostBundle("", bundle)
+```
+
+A transaction Bundle is the only way to send resources that reference each other before any of them has an
+id: the server resolves `urn:uuid:` references in one operation.
+
+### Reading responses
+
+```go
+resp.GetHttpCode()        // 200 / 201 / 400
+resp.IsSuccess()
+resp.GetResourceId()      // id of the created or read resource, "" when absent
+resp.GetErrorMessages()   // []string from the OperationOutcome
+resp.GetBody()            // map[string]any
+```
+
+`GetResourceId()` returns an empty string, not an error, when the body has no id — check it before building
+a reference with it.
+
+---
+
+## Bahasa Indonesia
+
+### Alur yang paling penting
+
+Rekam klinis selalu berjalan sama: **Patient → Encounter → sisanya**. Setiap resource berikutnya
+mereferensikan id resource sebelumnya, dan server menolak referensi yang tidak bisa diselesaikan.
+
+```go
+oauth2, err := ssrequest.NewOAuth2Client(ssrequest.OAuth2Config{Env: "DEV"})
+if err != nil {
+	log.Fatal(err)
+}
+ss := ssrequest.NewSSRequest(oauth2, "", "")
+
+// 1. Patient
+patient := builder.NewPatientBuilder().
+	AddIdentifier(&datatype.Identifier{
+		System: "https://fhir.kemkes.go.id/id/nik",
+		Value:  "3312345678901234",
+		Use:    datatype.Ptr("official"),
+	}).
+	AddName(&datatype.HumanName{Family: "Sitorus", Given: []string{"John"}, Use: datatype.Ptr(datatype.HumanNameUse("official"))}).
+	SetGender("male").
+	SetBirthDate("1990-01-15").
+	Build()
+
+resp := ss.Post("Patient", patient)
+if !resp.IsSuccess() {
+	log.Fatal(resp.GetErrorMessages())
+}
+patientID := resp.GetResourceId()
+
+// 2. Encounter — subject adalah id Patient dari langkah 1
+encounter := builder.NewEncounterBuilder().
+	SetStatus("arrived").
+	SetClass(&datatype.Coding{
+		System:  "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+		Code:    "AMB",
+		Display: "ambulatory",
+	}).
+	SetSubject(&datatype.Reference{Reference: "Patient/" + patientID}).
+	SetPeriod(&datatype.Period{Start: datatype.Ptr("2026-11-17T02:00:00+00:00")}). // 09:00 WIB dalam UTC
+	Build()
+
+encResp := ss.Post("Encounter", encounter)
+encounterID := encResp.GetResourceId()
+
+// 3. Observation — butuh Patient dan Encounter
+observation := builder.NewObservationBuilder().
+	SetStatus("final").
+	AddCategory("vital-signs").
+	SetCode("8867-4").
+	SetSubject(&datatype.Reference{Reference: "Patient/" + patientID}).
+	SetEncounter(&datatype.Reference{Reference: "Encounter/" + encounterID}).
+	SetValueQuantity(&datatype.Quantity{
+		Value:  datatype.Ptr(80.0),
+		Unit:   datatype.Ptr("beats/minute"),
+		System: datatype.Ptr("http://unitsofmeasure.org"),
+		Code:   datatype.Ptr("/min"),
+	}).
+	Build()
+
+fmt.Println(ss.Post("Observation", observation).GetResourceId())
+```
+
+`datatype.Ptr` ada justru untuk ini: field FHIR opsional bertipe pointer, dan membuat variabel lokal untuk
+tiap field akan menenggelamkan payload.
+
+### Tanggal wajib UTC
+
+SATUSEHAT membandingkan stempel waktu sebagai instan. Jakarta UTC+7, jadi `09:00` lokal menjadi
+`2026-11-17T02:00:00+00:00`. `+07:00` sah menurut FHIR tetapi ditolak beberapa nomor aturan dalam praktik.
+
+### Pencarian
+
+```go
+resp := ss.Get("Patient", map[string]string{
+	"identifier": "https://fhir.kemkes.go.id/id/nik|3312345678901234",
+})
+
+if entries, ok := resp.GetBody()["entry"].([]any); ok {
+	for _, e := range entries {
+		resource := e.(map[string]any)["resource"].(map[string]any)
+		fmt.Println(resource["id"])
+	}
+}
+```
+
+`Get` menerima path resource dan parameter kueri opsional; penelusuran halaman memakai tautan `next` yang
+dikirim utuh:
+
+```go
+next := "https://api-satusehat-dev.dto.kemkes.go.id/fhir-r4/v1/Patient?_getpages=…"
+resp = ss.Get(next)   // URL penuh dipakai apa adanya
+```
+
+### Memperbarui dan menghapus
+
+```go
+ss.Put("Patient/"+patientID, patientWithID)   // ganti seluruh resource
+ss.Patch("Patient/"+patientID, patchBundle)   // pembaruan sebagian
+ss.Delete("Encounter/" + encounterID)
+```
+
+### Bundle
+
+```go
+bundle := builder.NewBundleBuilder("transaction").
+	AddEntry(patient, "urn:uuid:1").
+	AddEntry(encounter, "urn:uuid:2").
+	Build()
+
+ss.PostBundle("", bundle)
+```
+
+Transaction Bundle adalah satu-satunya cara mengirim resource yang saling mereferensikan sebelum ada yang
+punya id: server menyelesaikan referensi `urn:uuid:` dalam satu operasi.
+
+### Membaca respons
+
+```go
+resp.GetHttpCode()        // 200 / 201 / 400
+resp.IsSuccess()
+resp.GetResourceId()      // id resource yang dibuat atau dibaca, "" bila tidak ada
+resp.GetErrorMessages()   // []string dari OperationOutcome
+resp.GetBody()            // map[string]any
+```
+
+`GetResourceId()` mengembalikan string kosong, bukan galat, bila body tidak punya id — periksa dulu sebelum
+dipakai menyusun referensi.
