@@ -1,130 +1,83 @@
-# SATUSEHAT Integration Library — Wiki Home (Go)
+# SATUSEHAT Integration — Go
 
-**Go library for Satu Sehat FHIR R4 API integration.**
-
-[![Go](https://img.shields.io/badge/Go-1.21+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev)
-[![FHIR R4](https://img.shields.io/badge/FHIR-R4-0077B6?style=flat-square)](https://hl7.org/fhir/R4)
-[![MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+**Bahasa / Language:** [English](#english) · [Bahasa Indonesia](#bahasa-indonesia)
 
 ---
 
-## Quick Start
+## English
+
+Open-source Go SDK for **SATUSEHAT**, Indonesia's national health data platform (FHIR R4).
 
 ```bash
-go get github.com/ivanwilliammd/satusehat-integration-go
+go get github.com/ivanwilliammd/satusehat-integration-go/v4@v4.19.0
 ```
 
-```env
-SATUSEHAT_ENV=DEV
-SATUSEHAT_CLIENT_ID=your_client_id
-SATUSEHAT_CLIENT_SECRET=your_client_secret
-SATUSEHAT_ORGANIZATION_ID=your_org_id
-```
+| Item | Count | Evidence |
+| --- | --- | --- |
+| Version | 4.19.0 | this repository's tag / registry (proxy.golang.org) |
+| Payload builders | 141 | `v4/src/builder` |
+| Parsers | 142 | `v4/src/parser` |
+| Datatypes | 33 | datatype module |
+| R5 namespace | 141 | R5 namespace, derived from the R4 layer |
+| Tests | 555 fungsi uji | CI on `main` |
 
-```go
-package main
+Measured, not claimed: the counts above come from `scripts/parity-manifest.sh` in the PHP
+repository, which greps each checkout. Cross-language parity, including what is **not** equal, is
+in [Parity](Parity).
 
-import (
-    "context"
-    "fmt"
-    ss "github.com/ivanwilliammd/satusehat-integration-go/src"
-    "github.com/ivanwilliammd/satusehat-integration-go/src/datatype"
-    "github.com/ivanwilliammd/satusehat-integration-go/src/builder"
-)
+Why the numbers differ between languages: the manifest counts **classes and modules**, and module
+granularity is a language choice, not a capability. PHP keeps one file per terminology family;
+Go splits generated catalog readers into extra files. Read the capability table in [Parity](Parity)
+before concluding that one port covers less.
 
-func main() {
-    ctx := context.Background()
+Rules that apply to every port:
 
-    // Initialize OAuth2 + HTTP client
-    client := ss.NewOAuth2Client()
-    ssClient := ss.NewSSRequest(client, ss.SSConfig{
-        Environment:    ss.EnvDEV,
-        OrganizationID:  "your_org_id",
-        MaxRetries:     5,
-    })
-
-    // Build a Patient using PayloadBuilder
-    patient := builder.NewPayloadBuilderPatient().
-        AddIdentifier(datatype.NewIdentifier(
-            datatype.WithIdentifierSystem("http://sys-ids.kemkes.go.id/nik"),
-            datatype.WithIdentifierValue("3312345678901234"),
-            datatype.WithIdentifierUse("official"),
-        )).
-        AddName(datatype.NewHumanName(
-            datatype.WithHumanNameFamily("Doe"),
-            datatype.WithHumanNameGiven([]string{"John", "Michael"}),
-            datatype.WithHumanNameUse("official"),
-        )).
-        SetGender("male").
-        SetBirthDate("1990-01-15").
-        SetActive(true).
-        Build()
-
-    // POST to Satu Sehat
-    response := ssClient.Post(ctx, "Patient", patient)
-
-    if response.IsSuccess() {
-        patientID := response.GetResourceID()
-        fmt.Println("Patient created:", patientID)
-    } else {
-        for _, msg := range response.GetErrorMessages() {
-            fmt.Println("Error:", msg)
-        }
-    }
-}
-```
+- Code names (classes, methods, columns, routes) are English; user-facing text is Indonesian.
+- A rule change is a data change: `required-rules.json` is shared by all five SDKs and its
+  fingerprint is asserted in tests.
+- SATUSEHAT non-standard identifiers and extensions live in their own module, with the canonical
+  URLs taken from the IG — never typed from memory.
 
 ---
 
-## Documentation Map
+## Bahasa Indonesia
 
-| Page | Description |
-|------|-------------|
-| [Installation](Installation) | Requirements, go get, config, env vars |
-| [FHIR-Resources](FHIR-Resources) | All 38 FHIR resources, legacy vs Builder status |
-| [FHIR-DataTypes](FHIR-DataTypes) | All 31 DataType structs with methods |
-| [PayloadBuilder](PayloadBuilder) | All 38 PayloadBuilder structs, fluent API |
-| [SSRequest-SSResponse](SSRequest-SSResponse) | HTTP methods, response parsing, retry logic |
-| [Error-Handling](Error-Handling) | Error types, OperationOutcome parsing |
-| [Validation-Rule-Numbers](Validation-Rule-Numbers) | Full Rule Number index from kamus validasi |
-| [Onboarding](Onboarding) | Satu Sehat developer account setup |
-| [Usage](Usage) | OAuth, Patient, Encounter, Bundle examples |
-| [Features](Features) | Full feature matrix, version history |
+SDK Go sumber terbuka untuk **SATUSEHAT**, platform data kesehatan nasional Indonesia (FHIR R4).
+
+```bash
+go get github.com/ivanwilliammd/satusehat-integration-go/v4@v4.19.0
+```
+
+| Bagian | Jumlah | Bukti |
+| --- | --- | --- |
+| Versi | 4.19.0 | tag repo ini / registry (proxy.golang.org) |
+| Payload builder | 141 | `v4/src/builder` |
+| Parser | 142 | `v4/src/parser` |
+| Datatype | 33 | modul datatype |
+| Namespace R5 | 141 | namespace R5, turunan dari lapisan R4 |
+| Uji | 555 fungsi uji | CI di `main` |
+
+Angka di atas **diukur**, bukan diklaim: berasal dari `scripts/parity-manifest.sh` di repo PHP yang
+membaca setiap checkout. Perbandingan antar-bahasa, termasuk yang **tidak** sama, ada di
+[Parity](Parity).
+
+Kenapa angkanya berbeda antar bahasa: yang dihitung adalah **kelas dan modul**, dan banyaknya modul
+adalah pilihan bahasa, bukan kemampuan. PHP menyatukan satu keluarga terminologi dalam satu berkas;
+Go memecah pembaca katalog hasil generate ke berkas tambahan. Baca tabel kemampuan di
+[Parity](Parity) sebelum menyimpulkan salah satu port lebih sempit.
+
+Aturan yang berlaku di semua port:
+
+- Nama kode (kelas, method, kolom, route) berbahasa Inggris; teks untuk pengguna berbahasa Indonesia.
+- Perubahan aturan adalah perubahan data: `required-rules.json` dipakai kelima SDK dan sidik jarinya
+  diuji.
+- Identifier dan extension non-standar SATUSEHAT punya modul sendiri, URL kanoniknya diambil dari IG
+  — tidak pernah diketik dari ingatan.
 
 ---
 
-## Architecture Overview
+## Halaman lain / Other pages
 
-```
-satusehat-integration-go/
-├── src/
-│   ├── oauth2.go          # OAuth2 token management
-│   ├── ssrequest.go       # HTTP client (Get/Post/Put/Delete)
-│   ├── ssresponse.go      # Response wrapper (IsSuccess, GetResourceID, GetErrorMessages)
-│   ├── datatype/          # 31 FHIR primitive/complex types
-│   │   ├── datatype.go    # Base: ToArray(), typed setters, option funcs
-│   │   ├── codeable_concept.go
-│   │   ├── coding.go
-│   │   ├── identifier.go
-│   │   ├── reference.go
-│   │   ├── period.go
-│   │   ├── human_name.go
-│   │   └── ... (25 more)
-│   ├── builder/           # 38 resource payload builders
-│   │   ├── builder.go     # Base: Set(), Push(), Merge(), Build()
-│   │   ├── patient.go
-│   │   ├── encounter.go
-│   │   ├── observation.go
-│   │   └── ... (34 more)
-│   └── error/
-│       ├── fhir_error.go  # FHIRError, FHIRInvalidPropertyValue, FHIRMissingProperty
-│       └── oauth_error.go # OAuth2ClientError
-```
-
----
-
-## Package Versions
-
-- **Go**: 1.21+
-- **FHIR**: R4
-- **Satu Sehat Platform**: v3 (FHIR Store v2)
+- [Parity](Parity) — capability table across the five SDKs / tabel kemampuan kelima SDK
+- [Installation](Installation) · [Usage](Usage) · [PayloadBuilder](PayloadBuilder)
+- [Error-Handling](Error-Handling) · [FHIR-Resources](FHIR-Resources) · [FHIR-DataTypes](FHIR-DataTypes)
