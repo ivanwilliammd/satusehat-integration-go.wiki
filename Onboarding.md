@@ -1,106 +1,218 @@
 # Onboarding (Go)
 
-Quick start guide for getting up and running with satusehat-integration-go.
+**Bahasa / Language:** [English](#english) · [Bahasa Indonesia](#bahasa-indonesia)
 
-## Prerequisites
+---
 
-- Go 1.21+
-- Satu Sehat Developer account with OAuth2 credentials
-- Git
+## English
 
-## Step 1 — Install
+### Install
 
 ```bash
-go get github.com/ivanwilliammd/satusehat-integration-go
+go get github.com/ivanwilliammd/satusehat-integration-go/v4@v4.19.0
 ```
 
-## Step 2 — Configure Environment
+`go: module github.com/ivanwilliammd/satusehat-integration-go/v4@v4.19.0 found, but does not contain
+package` means you imported a path without the `/v4` module root — the module is versioned, the import must
+carry it:
 
-```env
-SATUSEHAT_ENV=DEV           # DEV | STAGING | PROD
-SATUSEHAT_CLIENT_ID=your_client_id
-SATUSEHAT_CLIENT_SECRET=your_client_secret
-SATUSEHAT_ORGANIZATION_ID=your_org_id
+```go
+import (
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/builder"
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/datatype"
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/ssrequest"
+)
 ```
 
-## Step 3 — Verify Token
+### Configure
+
+```bash
+export SATUSEHAT_ENV=DEV
+export CLIENTID_DEV=your_client_id
+export CLIENTSECRET_DEV=your_client_secret
+export ORGID_DEV=your_organization_ihs_number
+```
+
+The suffix follows the environment: `DEV` reads `CLIENTID_DEV`, `STG` reads `CLIENTID_STG`, `PROD` reads
+`CLIENTID_PROD`. `SATUSEHAT_ENV` accepts exactly `DEV`, `STG`, `PROD`; anything else returns an error from
+`NewOAuth2Client` instead of silently pointing at DEV.
+
+### Token
+
+```go
+oauth2, err := ssrequest.NewOAuth2Client(ssrequest.OAuth2Config{Env: "DEV"})
+if err != nil {
+	log.Fatal(err)
+}
+
+token, err := oauth2.Token()   // cached for 50 minutes
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println("token length:", len(token))
+```
+
+### First POST
 
 ```go
 package main
 
 import (
-    "context"
-    "fmt"
-    ss "github.com/ivanwilliammd/satusehat-integration-go/src"
+	"fmt"
+	"log"
+
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/builder"
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/datatype"
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/ssrequest"
 )
 
 func main() {
-    ctx := context.Background()
-    client := ss.NewOAuth2Client()
-    token, err := client.Token(ctx)
-    if err != nil {
-        fmt.Println("Error:", err)
-        return
-    }
-    fmt.Println("Token:", token != "")
+	oauth2, err := ssrequest.NewOAuth2Client(ssrequest.OAuth2Config{Env: "DEV"})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// base URL and token are taken from oauth2 when both arguments are empty
+	ss := ssrequest.NewSSRequest(oauth2, "", "")
+
+	official := "official"
+	officialName := datatype.HumanNameUse("official")
+
+	patient := builder.NewPatientBuilder().
+		AddIdentifier(&datatype.Identifier{
+			System: "https://fhir.kemkes.go.id/id/nik",
+			Value:  "3312345678901234",
+			Use:    &official,
+		}).
+		AddName(&datatype.HumanName{Family: "Sitorus", Given: []string{"John"}, Use: &officialName}).
+		SetGender("male").
+		SetBirthDate("1990-01-15").
+		Build()
+
+	resp := ss.Post("Patient", patient)
+	if !resp.IsSuccess() {
+		for _, message := range resp.GetErrorMessages() {
+			fmt.Println("error:", message)
+		}
+		return
+	}
+
+	fmt.Println("Patient id:", resp.GetResourceId())
 }
 ```
 
-If you see `Token: true` — credentials are valid.
+### Next steps
 
-## Step 4 — Your First POST
+- **Usage** — the Patient → Encounter → Observation walk
+- **PayloadBuilder** — 141 builders and their setters
+- **FHIR-Resources** — what exists, and what only exists in one direction
+- **SSRequest-SSResponse** — retry, token refresh, response fields
+- **Error-Handling** — classifying a rejection
+- **Validation-Rule-Numbers** — the rule catalogue
+
+---
+
+## Bahasa Indonesia
+
+### Pasang
+
+```bash
+go get github.com/ivanwilliammd/satusehat-integration-go/v4@v4.19.0
+```
+
+`go: module … found, but does not contain package` berarti Anda mengimpor path tanpa akar modul `/v4` —
+modul ini berversi, impornya harus membawa versi:
+
+```go
+import (
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/builder"
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/datatype"
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/ssrequest"
+)
+```
+
+### Konfigurasi
+
+```bash
+export SATUSEHAT_ENV=DEV
+export CLIENTID_DEV=your_client_id
+export CLIENTSECRET_DEV=your_client_secret
+export ORGID_DEV=your_organization_ihs_number
+```
+
+Akhiran mengikuti environment: `DEV` membaca `CLIENTID_DEV`, `STG` membaca `CLIENTID_STG`, `PROD` membaca
+`CLIENTID_PROD`. `SATUSEHAT_ENV` hanya menerima `DEV`, `STG`, `PROD`; nilai lain mengembalikan galat dari
+`NewOAuth2Client`, bukan diam-diam mengarah ke DEV.
+
+### Token
+
+```go
+oauth2, err := ssrequest.NewOAuth2Client(ssrequest.OAuth2Config{Env: "DEV"})
+if err != nil {
+	log.Fatal(err)
+}
+
+token, err := oauth2.Token()   // disimpan 50 menit
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println("panjang token:", len(token))
+```
+
+### POST pertama
 
 ```go
 package main
 
 import (
-    "context"
-    "fmt"
-    ss "github.com/ivanwilliammd/satusehat-integration-go/src"
-    "github.com/ivanwilliammd/satusehat-integration-go/src/datatype"
-    "github.com/ivanwilliammd/satusehat-integration-go/src/builder"
+	"fmt"
+	"log"
+
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/builder"
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/datatype"
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/ssrequest"
 )
 
 func main() {
-    ctx := context.Background()
+	oauth2, err := ssrequest.NewOAuth2Client(ssrequest.OAuth2Config{Env: "DEV"})
+	if err != nil {
+		log.Fatal(err)
+	}
 
-    oauth2 := ss.NewOAuth2Client()
-    client := ss.NewSSRequest(oauth2, ss.SSConfig{
-        Environment:    ss.EnvDEV,
-        OrganizationID: "your_org_id",
-    })
+	// base URL dan token diambil dari oauth2 bila kedua argumen kosong
+	ss := ssrequest.NewSSRequest(oauth2, "", "")
 
-    patient := builder.NewPayloadBuilderPatient().
-        AddIdentifier(datatype.NewIdentifier(
-            datatype.WithIdentifierSystem("http://sys-ids.kemkes.go.id/nik"),
-            datatype.WithIdentifierValue("3312345678901234"),
-        )).
-        AddName(datatype.NewHumanName(
-            datatype.WithHumanNameFamily("Sitorus"),
-            datatype.WithHumanNameGiven([]string{"John"}),
-            datatype.WithHumanNameUse("official"),
-        )).
-        SetGender("male").
-        SetBirthDate("1990-01-15").
-        Build()
+	official := "official"
+	officialName := datatype.HumanNameUse("official")
 
-    response := client.Post(ctx, "Patient", patient)
-    if response.IsSuccess() {
-        fmt.Println("Patient ID:", response.GetResourceID())
-    } else {
-        for _, msg := range response.GetErrorMessages() {
-            fmt.Println("Error:", msg)
-        }
-    }
+	patient := builder.NewPatientBuilder().
+		AddIdentifier(&datatype.Identifier{
+			System: "https://fhir.kemkes.go.id/id/nik",
+			Value:  "3312345678901234",
+			Use:    &official,
+		}).
+		AddName(&datatype.HumanName{Family: "Sitorus", Given: []string{"John"}, Use: &officialName}).
+		SetGender("male").
+		SetBirthDate("1990-01-15").
+		Build()
+
+	resp := ss.Post("Patient", patient)
+	if !resp.IsSuccess() {
+		for _, message := range resp.GetErrorMessages() {
+			fmt.Println("galat:", message)
+		}
+		return
+	}
+
+	fmt.Println("Patient id:", resp.GetResourceId())
 }
 ```
 
-## Next Steps
+### Langkah berikutnya
 
-- **Usage.md** — Full usage guide
-- **FHIR-Resources.md** — All 38 FHIR resources with code examples
-- **FHIR-DataTypes.md** — 32 DataType structs reference
-- **PayloadBuilder.md** — Builder API documentation
-- **SSRequest-SSResponse.md** — HTTP layer & response handling
-- **Error-Handling.md** — Validation errors & Rule Numbers
-- **Installation.md** — Detailed installation guide
+- **Usage** — alur Patient → Encounter → Observation
+- **PayloadBuilder** — 141 builder dan setter-nya
+- **FHIR-Resources** — apa yang ada, dan apa yang hanya satu arah
+- **SSRequest-SSResponse** — ulangan, penyegaran token, field respons
+- **Error-Handling** — mengelompokkan penolakan
+- **Validation-Rule-Numbers** — katalog aturan
