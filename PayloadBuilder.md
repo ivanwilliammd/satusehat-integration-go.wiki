@@ -11,16 +11,21 @@ constructor and shaped by exported setters (`Set…`, `Add…`, `Push…`) that 
 chain.
 
 ```go
+official := "official"
+officialName := datatype.HumanNameUse("official")
+
 patient := builder.NewPatientBuilder().
 	AddIdentifier(&datatype.Identifier{
 		System: "https://fhir.kemkes.go.id/id/nik",
 		Value:  "3312345678901234",
-		Use:    "official",
+		Use:    &official,
 	}).
-	AddName(&datatype.HumanName{Family: "Sitorus", Given: []string{"John"}, Use: "official"}).
+	AddName(&datatype.HumanName{Family: "Sitorus", Given: []string{"John"}, Use: &officialName}).
 	SetGender("male").
 	SetBirthDate("1990-01-15").
 	Build()
+
+// Patient male [map[family:Sitorus given:[John] use:official]]
 ```
 
 ### Conventions
@@ -30,6 +35,9 @@ patient := builder.NewPatientBuilder().
 - **Setters write only when called** — the builder never invents a value, so a field missing from the map
   was deliberately not set.
 - **Data types are pointers** (`*datatype.Identifier`), with the same field names as the PHP package.
+- **Optional fields are pointers.** `Identifier.Use` is `*string`, `HumanName.Use` is
+  `*datatype.HumanNameUse`; take the address of a local variable rather than relying on an untyped string
+  literal. This is what makes "not set" distinguishable from "set to the zero value" in the JSON.
 - **`NewBundleBuilder("transaction")`** takes the bundle type as an optional argument; entries are added
   with `AddEntry(resource, fullURL)`.
 - **Seven builders target names that are not FHIR R4 resources** (`BillingStatus`, `ChargeItemResponse`,
@@ -45,16 +53,21 @@ Satu builder per resource — **141** — di `src/builder/`, masing-masing dibua
 mengembalikan builder sehingga bisa dirangkai.
 
 ```go
+official := "official"
+officialName := datatype.HumanNameUse("official")
+
 patient := builder.NewPatientBuilder().
 	AddIdentifier(&datatype.Identifier{
 		System: "https://fhir.kemkes.go.id/id/nik",
 		Value:  "3312345678901234",
-		Use:    "official",
+		Use:    &official,
 	}).
-	AddName(&datatype.HumanName{Family: "Sitorus", Given: []string{"John"}, Use: "official"}).
+	AddName(&datatype.HumanName{Family: "Sitorus", Given: []string{"John"}, Use: &officialName}).
 	SetGender("male").
 	SetBirthDate("1990-01-15").
 	Build()
+
+// Patient male [map[family:Sitorus given:[John] use:official]]
 ```
 
 ### Kebiasaan yang berlaku
@@ -64,6 +77,9 @@ patient := builder.NewPatientBuilder().
 - **Setter hanya menulis saat dipanggil** — builder tidak pernah mengarang nilai, jadi field yang tidak ada
   di map memang sengaja tidak diisi.
 - **Tipe data berupa pointer** (`*datatype.Identifier`), dengan nama field yang sama seperti paket PHP.
+- **Field opsional berupa pointer.** `Identifier.Use` bertipe `*string`, `HumanName.Use` bertipe
+  `*datatype.HumanNameUse`; ambil alamat variabel lokal, jangan mengandalkan literal string tanpa tipe.
+  Inilah yang membuat "tidak diisi" bisa dibedakan dari "diisi nilai nol" di JSON.
 - **`NewBundleBuilder("transaction")`** menerima tipe bundle sebagai argumen opsional; entri ditambahkan
   dengan `AddEntry(resource, fullURL)`.
 - **Tujuh builder menyasar nama yang bukan resource FHIR R4** (`BillingStatus`, `ChargeItemResponse`,
