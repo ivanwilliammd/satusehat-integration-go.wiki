@@ -1,236 +1,187 @@
 # SSRequest & SSResponse
 
-HTTP client for SATUSEHAT FHIR API with OAuth2 token management, automatic retry, and typed response parsing.
+**Bahasa / Language:** [English](#english) · [Bahasa Indonesia](#bahasa-indonesia)
 
 ---
 
-## SSRequest
+## English
+
+`SSRequest` is the HTTP layer; `SSResponse` wraps what comes back.
+
+### Constructing SSRequest
 
 ```go
-import "github.com/ivanwilliammd/satusehat-integration-go/src/ssrequest"
-
-type SSRequest struct {
-    BaseURL  string
-    Token    string
-    Client   *http.Client
-    OAuth2   *OAuth2Client
-    MaxRetries int
-}
-
-func NewSSRequest(baseURL, token string) *SSRequest
-func NewSSRequestWithOAuth2(oauth2 *OAuth2Client) *SSRequest
-```
-
-### Constructor
-
-| Param | Type | Description |
-|-------|------|-------------|
-| `baseURL` | `string` | FHIR base URL (e.g. `https://api-satusehat.kemkes.go.id/fhir-r4/v1`) |
-| `token` | `string` | Bearer token (bypasses OAuth) |
-| `oauth2` | `*OAuth2Client` | Auto-resolves token + baseUrl from OAuth flow |
-
-### HTTP Methods
-
-```go
-ss := ssrequest.NewSSRequest(baseURL, token)
-
-// GET (search)
-resp, err := ss.Get("Patient", url.Values{"name": {"John"}})
-
-// GET (read by ID)
-resp, err := ss.Get("Patient/abc-123", nil)
-
-// POST (create)
-resp, err := ss.Post("Patient", patientPayload)
-
-// PUT (update/replace)
-resp, err := ss.Put("Patient/abc-123", patientPayload)
-
-// DELETE
-resp, err := ss.Delete("Encounter/xyz-789")
-```
-
-### URL Building
-
-- Relative path: appended to baseURL
-- Absolute URL (`http://`/`https://`): used as-is
-- Query params: via `url.Values` or `?key=value`
-
----
-
-## SSResponse
-
-```go
-type SSResponse struct {
-    HTTPCode int
-    Body     map[string]interface{}
-    Content  string
-}
-
-func (r *SSResponse) IsSuccess() bool          // true if 200-299
-func (r *SSResponse) IsError() bool            // true if not 200-299
-func (r *SSResponse) GetHTTPStatus() int
-func (r *SSResponse) GetBody() map[string]interface{}
-func (r *SSResponse) GetErrorMessages() []string // extracts OperationOutcome messages
-func (r *SSResponse) GetResourceId() string     // extracts created resource ID
-func (r *SSResponse) Get(key string) string     // alias for GetResourceId()
-```
-
-### Usage
-
-```go
-resp, err := ss.Post("Patient", patientPayload)
+oauth2, err := ssrequest.NewOAuth2Client(ssrequest.OAuth2Config{Env: "DEV"})
 if err != nil {
-    log.Fatal(err)
+	log.Fatal(err)
 }
+
+ss := ssrequest.NewSSRequest(oauth2, "", "")   // base URL and token come from oauth2
+```
+
+The signature is `NewSSRequest(oauth2 *OAuth2Client, token string, baseURL string, configs ...SSRequestConfig)`.
+Empty strings mean "take it from `oauth2`" — `oauth2.FhirURL` for the base URL, `oauth2.Token()` for the
+token. Passing a token without an `oauth2` object is supported and is how static tokens are used:
+
+```go
+ss := ssrequest.NewSSRequest(nil, "your-bearer-token",
+	"https://api-satusehat-dev.dto.kemkes.go.id/fhir-r4/v1")
+```
+
+### Tuning
+
+```go
+retries := 3
+
+ss := ssrequest.NewSSRequest(oauth2, "", "", ssrequest.SSRequestConfig{
+	Timeout:    30 * time.Second,     // default 30s
+	MaxRetries: &retries,             // default 5
+	Headers:    map[string]string{"X-Request-Id": "…"},
+	HTTPClient: customClient,         // optional
+	SleepFunc:  func(time.Duration) {}, // tests: skip the backoff
+})
+```
+
+`MaxRetries` is a pointer so that zero is distinguishable from "not set" — `&retries` with `retries = 0`
+really means no retry.
+
+### Methods
+
+```go
+ss.Get("Patient", map[string]string{"name": "Sitorus"})
+ss.Get("Patient/abc-123")
+ss.Post("Patient", patient)
+ss.Put("Patient/abc-123", patient)
+ss.Delete("Encounter/xyz-789")
+ss.Patch("Patient/abc-123", patchPayload)
+ss.PatchFhirPath("Patient/abc-123", fhirPathPayload)
+ss.PostBundle("", bundlePayload)
+```
+
+The first argument is the path after the base URL; a full `https://` URL is used as-is, which is how a
+search `next` link is followed.
+
+### SSResponse
+
+```go
+resp.GetHttpCode() int
+resp.GetBody() map[string]any
+resp.GetContent() string
+resp.IsSuccess() bool          // 2xx
+resp.IsError() bool
+resp.GetErrorMessages() []string
+resp.GetResourceId() string    // "" when the body has no id
+resp.Get(resourceType string) string
+```
+
+```go
+resp := ss.Post("Patient", patient)
 
 if resp.IsSuccess() {
-    patientId := resp.GetResourceId()
-    fmt.Printf("Created Patient/%s\n", patientId)
+	fmt.Println("id:", resp.GetResourceId())
 } else {
-    for _, msg := range resp.GetErrorMessages() {
-        fmt.Printf("Error: %s\n", msg)
-    }
+	fmt.Println(resp.GetHttpCode(), resp.GetErrorMessages())
 }
 ```
 
-### GetResourceId() Resolution
+`NewSSResponse(httpCode, body, content)` builds one directly, which is what the tests do instead of mocking
+a server.
 
-1. `body["id"]` — standard resource create/read response
-2. `Bundle.link[?].url` — extract ID from self link
-3. `Bundle.entry[0].resource.id` — first entry in Bundle response
-4. `nil` — not found
+### What happens inside
 
----
-
-## Retry Behavior
-
-SSRequest handles retries automatically based on HTTP status code:
-
-### 401 Unauthorized
-- **Trigger**: Server returns 401
-- **Action**: If OAuth2 token auto-refresh is enabled:
-  1. Call `RefreshToken()`
-  2. Null out cached token
-  3. Wait `2^retryCount` seconds (exponential backoff)
-  4. Retry original request with fresh token
-- **Max retries**: `MaxRetries` (default 5)
-- **Fallback**: Return SSResponse with 401 code after max retries
-
-### 429 Rate Limited
-- **Trigger**: Server returns 429
-- **Action**:
-  1. Read `Retry-After` header
-  2. If present: sleep for that many seconds
-  3. If absent: sleep `2^retryCount` seconds
-  4. Retry original request
-- **Cap**: Sleep capped at 60 seconds
-
-### 5xx Server Error
-- **Trigger**: Server returns 500, 502, 503, 504, etc.
-- **Action**:
-  1. Increment retry count
-  2. Sleep `2^retryCount` seconds (exponential backoff)
-  3. Retry original request
-- **Cap**: Sleep capped at 60 seconds
-
-### Retry Summary
-
-| Status | Condition | Sleep Strategy | Max Retries |
-|--------|-----------|---------------|-------------|
-| 401 | Unauthorized | `2^retryCount` sec, refresh token | `MaxRetries` (default 5) |
-| 429 | Rate Limited | `Retry-After` header or `2^retryCount` sec | `MaxRetries` |
-| 5xx | Server Error | `2^retryCount` sec | `MaxRetries` |
-| 4xx (other) | Client Error | No retry | — |
+- Token from `oauth2.Token()` (50-minute cache) unless `token` was passed.
+- A 401 refreshes the token once and replays the request once.
+- 429, 5xx, 408 and network errors are retried up to `MaxRetries`, honouring `Retry-After`.
+- `SleepFunc` exists so a retry test does not spend real seconds.
 
 ---
 
-## Full Example: Create Patient + Encounter in Bundle
+## Bahasa Indonesia
+
+`SSRequest` adalah lapisan HTTP; `SSResponse` membungkus jawabannya.
+
+### Membuat SSRequest
 
 ```go
-package main
+oauth2, err := ssrequest.NewOAuth2Client(ssrequest.OAuth2Config{Env: "DEV"})
+if err != nil {
+	log.Fatal(err)
+}
 
-import (
-    "fmt"
-    "log"
+ss := ssrequest.NewSSRequest(oauth2, "", "")   // base URL dan token diambil dari oauth2
+```
 
-    "github.com/google/uuid"
-    "github.com/ivanwilliammd/satusehat-integration-go/src/builder"
-    "github.com/ivanwilliammd/satusehat-integration-go/src/ssrequest"
-)
+Signature-nya `NewSSRequest(oauth2 *OAuth2Client, token string, baseURL string, configs ...SSRequestConfig)`.
+String kosong berarti "ambil dari `oauth2`" — `oauth2.FhirURL` untuk base URL, `oauth2.Token()` untuk token.
+Memberi token tanpa objek `oauth2` juga didukung, dan begitulah token statis dipakai:
 
-func main() {
-    baseURL := "https://api-satusehat.kemkes.go.id/fhir-r4/v1"
-    token := "your-bearer-token-here"
+```go
+ss := ssrequest.NewSSRequest(nil, "your-bearer-token",
+	"https://api-satusehat-dev.dto.kemkes.go.id/fhir-r4/v1")
+```
 
-    ss := ssrequest.NewSSRequest(baseURL, token)
+### Penyetelan
 
-    patientId := uuid.New().String()
-    patient := builder.NewPatientBuilder().
-        SetNik("3312345678901234").
-        SetName("Doe", []string{"John"}, "", "", "", "official").
-        SetGender("male").
-        SetBirthDate("1990-01-15").
-        SetActive(true).
-        Build()
+```go
+retries := 3
 
-    encounterId := uuid.New().String()
-    encounter := builder.NewEncounterBuilder().
-        SetStatus("finished").
-        SetClass(
-            "http://terminology.hl7.org/CodeSystem/v3-ActCode",
-            "IMP",
-            "inpatient encounter",
-        ).
-        SetPatient("urn:uuid:" + patientId).
-        SetServiceProvider("Organization/" + orgId).
-        SetPeriod("2024-01-15T08:00:00+00:00", "2024-01-15T12:00:00+00:00").
-        Build()
+ss := ssrequest.NewSSRequest(oauth2, "", "", ssrequest.SSRequestConfig{
+	Timeout:    30 * time.Second,     // bawaan 30 detik
+	MaxRetries: &retries,             // bawaan 5
+	Headers:    map[string]string{"X-Request-Id": "…"},
+	HTTPClient: customClient,         // opsional
+	SleepFunc:  func(time.Duration) {}, // uji: lewati jeda backoff
+})
+```
 
-    bundle := builder.NewBundleBuilder().
-        SetType("transaction").
-        SetTimestamp("2024-01-15T08:00:00+00:00").
-        AddEntry(map[string]interface{}{
-            "fullUrl": "urn:uuid:" + patientId,
-            "resource": patient,
-            "request": map[string]string{"method": "POST", "url": "Patient"},
-        }).
-        AddEntry(map[string]interface{}{
-            "fullUrl": "urn:uuid:" + encounterId,
-            "resource": encounter,
-            "request": map[string]string{"method": "POST", "url": "Encounter"},
-        }).
-        Build()
+`MaxRetries` berupa pointer supaya nol bisa dibedakan dari "tidak diisi" — `&retries` dengan `retries = 0`
+benar-benar berarti tanpa ulangan.
 
-    resp, err := ss.Post("", bundle) // Bundle to root FHIR endpoint
-    if err != nil {
-        log.Fatal(err)
-    }
+### Metode
 
-    if resp.IsSuccess() {
-        fmt.Println("Bundle created successfully")
-    } else {
-        fmt.Println("Errors:")
-        for _, msg := range resp.GetErrorMessages() {
-            fmt.Printf(" - %s\n", msg)
-        }
-    }
+```go
+ss.Get("Patient", map[string]string{"name": "Sitorus"})
+ss.Get("Patient/abc-123")
+ss.Post("Patient", patient)
+ss.Put("Patient/abc-123", patient)
+ss.Delete("Encounter/xyz-789")
+ss.Patch("Patient/abc-123", patchPayload)
+ss.PatchFhirPath("Patient/abc-123", fhirPathPayload)
+ss.PostBundle("", bundlePayload)
+```
+
+Argumen pertama adalah path setelah base URL; URL `https://` penuh dipakai apa adanya — begitulah tautan
+`next` hasil pencarian diikuti.
+
+### SSResponse
+
+```go
+resp.GetHttpCode() int
+resp.GetBody() map[string]any
+resp.GetContent() string
+resp.IsSuccess() bool          // 2xx
+resp.IsError() bool
+resp.GetErrorMessages() []string
+resp.GetResourceId() string    // "" bila body tidak punya id
+resp.Get(resourceType string) string
+```
+
+```go
+resp := ss.Post("Patient", patient)
+
+if resp.IsSuccess() {
+	fmt.Println("id:", resp.GetResourceId())
+} else {
+	fmt.Println(resp.GetHttpCode(), resp.GetErrorMessages())
 }
 ```
 
----
+`NewSSResponse(httpCode, body, content)` membangunnya langsung, dan itulah yang dipakai uji alih-alih
+memalsukan server.
 
-## OAuth2Client
+### Yang terjadi di dalam
 
-```go
-import "github.com/ivanwilliammd/satusehat-integration-go/src/oauth2"
-
-oauth2 := oauth2.NewOAuth2Client(
-    clientID,
-    clientSecret,
-    baseURL,
-)
-
-// Get token (auto-refreshes)
-token, err := oauth2.GetToken()
-```
+- Token dari `oauth2.Token()` (cache 50 menit) kecuali `token` diberikan.
+- 401 menyegarkan token sekali dan mengirim ulang permintaan sekali.
+- 429, 5xx, 408, dan galat jaringan diulang sampai `MaxRetries`, menghormati `Retry-After`.
+- `SleepFunc` ada supaya uji ulangan tidak menghabiskan detik sungguhan.
