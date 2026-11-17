@@ -1,195 +1,181 @@
-# Error Handling
+# Error handling
 
-Error classification and handling strategies for SATUSEHAT FHIR API integration.
+**Bahasa / Language:** [English](#english) · [Bahasa Indonesia](#bahasa-indonesia)
 
 ---
 
-## SSResponse Error Detection
+## English
+
+### Reading a response
 
 ```go
-resp, err := ss.Post("Patient", patientPayload)
-if err != nil {
-    // Network/HTTP transport error
-    log.Printf("Transport error: %v", err)
-    return
-}
+resp := ss.Post("Patient", patient)
 
 if !resp.IsSuccess() {
-    // API returned non-2xx
-    for _, msg := range resp.GetErrorMessages() {
-        fmt.Printf("API Error: %s\n", msg)
-    }
+	fmt.Println(resp.GetHttpCode())        // 400
+	for _, message := range resp.GetErrorMessages() {
+		fmt.Println(message)
+	}
 }
 ```
 
----
+`GetHttpCode()`, `GetBody()`, `GetContent()`, `IsSuccess()`, `IsError()`, `GetErrorMessages()`,
+`GetResourceId()`, `Get(resourceType)`.
 
-## ErrorResponse Classification
+### Classifying
 
 ```go
-import "github.com/ivanwilliammd/satusehat-integration-go/src/error"
+import "github.com/ivanwilliammd/satusehat-integration-go/v4/src/queue"
 
-errResp := error.FromSSResponse(resp)
+c := queue.Classify(resp.GetHttpCode(), resp.GetBody())
 
-// Check error category
-switch errResp.Category {
-case error.ErrCatDuplicate:
-    // Resource already exists — check if exists before posting
-case error.ErrCatValidation:
-    // Field validation failed — check RuleNumber in message
-case error.ErrCatTerminology:
-    // Code not in valueset — use SATUSEHAT terminology
-case error.ErrCatReference:
-    // Reference resolution failed — create referenced resource first
-case error.ErrCatAuthentication:
-    // 401 — refresh token or re-authenticate
-case error.ErrCatRateLimit:
-    // 429 — wait and retry
-case error.ErrCatServer:
-    // 5xx — retry with backoff
+c.Category    // queue.CatValidationError
+c.Retryable   // false
+c.Status      // queue status to apply
+c.Detail      // extracted from the FHIR issues, or a generic sentence
+```
+
+`queue.Classify` takes the body as an optional variadic argument; `queue.ClassifyWithBody` is the explicit
+form when you always have one.
+
+| Constant | HTTP | Meaning | Action |
+|---|---|---|---|
+| `queue.CatSuccess` | 2xx | Accepted | — |
+| `queue.CatInvalidRequest` | 400 | Malformed request | Fix the payload |
+| `queue.CatUnauthorized` | 401 | Token expired or wrong | `oauth2.RefreshToken()` |
+| `queue.CatForbidden` | 403 | Insufficient scope | Check the client's scopes |
+| `queue.CatNotFound` | 404 | Resource not found | Verify the IHS number |
+| `queue.CatConflict` | 409 / 412 | Already exists, or changed | Read it back, then decide |
+| `queue.CatValidationError` | 422 | Field-level rejection | Fix the field named in `Detail` |
+| `queue.CatRateLimited` | 429 | Too many requests | Wait, then retry |
+| `queue.CatServerError` | 5xx | Server-side failure | Retry with backoff |
+| `queue.CatNetworkError` | timeout / 408 | No answer | Retry |
+| `queue.CatUnexpected` | other | Unclassified | Log the body |
+
+Both spellings exist — `CatSuccess` and `CAT_SUCCESS` are the same string constant, kept so code ported
+from PHP keeps compiling.
+
+### Parsing the OperationOutcome yourself
+
+```go
+for _, issue := range resp.GetBody()["issue"].([]any) {
+	m := issue.(map[string]any)
+	fmt.Println(m["severity"], m["code"])
 }
 ```
 
----
+Guard the type assertion: a body that is not an OperationOutcome will not have `issue` as `[]any`, and an
+unguarded assertion panics — use `issues, ok := resp.GetBody()["issue"].([]any)`.
 
-## Error Categories
-
-| Category | HTTP Status | Description | Action |
-|----------|-----------|-------------|--------|
-| `Duplicate` | 400 | Resource already sent | Check existence before POST |
-| `Validation` | 400 | Missing/invalid field | Fix payload, re-send |
-| `Terminology` | 400 | Invalid code | Use SATUSEHAT valueset |
-| `Reference` | 400 | Missing referenced resource | Create prerequisite first |
-| `Authentication` | 401 | Token expired/invalid | Refresh or re-authenticate |
-| `Authorization` | 403 | Insufficient permissions | Check scopes |
-| `NotFound` | 404 | Resource not found | Verify IHS number |
-| `RateLimit` | 429 | Too many requests | Wait `Retry-After` seconds |
-| `Server` | 5xx | Server error | Retry with exponential backoff |
-| `Unknown` | — | Unclassified error | Log and investigate |
-
----
-
-## Parsing OperationOutcome
+### Rule numbers
 
 ```go
-body := resp.GetBody()
-if issues, ok := body["issue"].([]interface{}); ok {
-    for _, issue := range issues {
-        issueMap := issue.(map[string]interface{})
-        severity := issueMap["severity"].(string)
-        code := issueMap["code"].(string)
-        details := issueMap["details"].(map[string]interface{})["text"].(string)
-        
-        fmt.Printf("[%s] %s: %s\n", severity, code, details)
-        
-        if exprs, ok := issueMap["expression"].([]interface{}); ok {
-            for _, expr := range exprs {
-                fmt.Printf("  Field: %s\n", expr)
-            }
-        }
-    }
-}
+import "github.com/ivanwilliammd/satusehat-integration-go/v4/src/ssresponse"
+
+verr := ssresponse.FromResponse(resp)
+verr.GetRuleNumbers()      // []int{10101}
+verr.GetAffectedPaths()    // []string{"Patient.identifier[0].value"}
+verr.IsDuplicate()
+verr.IsDateTimeError()
+verr.GetSummary()
 ```
 
----
+This port extracts rule numbers from the message text (`RuleNumber: <n>`) rather than carrying a rule
+catalogue, so `GetRuleInfo` answers only what the response itself contained. The catalogue lives in
+**Validation-Rule-Numbers**.
 
-## Retry with Error Classification
+### Retry policy that will not make things worse
 
-```go
-func SendWithRetry(ss *ssrequest.SSRequest, resource string, payload map[string]interface{}) (*ssresponse.SSResponse, error) {
-    for attempt := 0; attempt < ss.MaxRetries; attempt++ {
-        resp, err := ss.Post(resource, payload)
-        if err != nil {
-            // Network error
-            time.Sleep(time.Duration(math.Pow(2, float64(attempt))) * time.Second)
-            continue
-        }
-        
-        if resp.IsSuccess() {
-            return resp, nil
-        }
-        
-        // Classify error
-        errResp := error.FromSSResponse(resp)
-        
-        switch errResp.Category {
-        case error.ErrCatDuplicate,
-             error.ErrCatValidation,
-             error.ErrCatTerminology,
-             error.ErrCatReference,
-             error.ErrCatAuthorization,
-             error.ErrCatNotFound:
-            // Non-retryable — return immediately
-            return resp, fmt.Errorf("non-retryable error: %v", errResp)
-        case error.ErrCatAuthentication:
-            // Refresh token and retry
-            oauth2.RefreshToken()
-            continue
-        case error.ErrCatRateLimit, error.ErrCatServer:
-            // Retry with backoff
-            backoff := time.Duration(math.Pow(2, float64(attempt))) * time.Second
-            if backoff > 60*time.Second {
-                backoff = 60 * time.Second
-            }
-            time.Sleep(backoff)
-            continue
-        }
-    }
-    return nil, fmt.Errorf("max retries exceeded")
-}
-```
+- Retry only when `c.Retryable` is true.
+- Honour `Retry-After` on 429 instead of a fixed sleep.
+- A 409 duplicate is a **success** for an idempotent sender — read the existing resource instead of posting
+  again.
 
 ---
 
-## RateLimiter Integration
+## Bahasa Indonesia
+
+### Membaca respons
 
 ```go
-import "github.com/ivanwilliammd/satusehat-integration-go/src/ratelimiter"
-
-limiter := ratelimiter.NewRateLimiter(
-    ratelimiter.WithRPM(60),    // 60 requests per minute
-    ratelimiter.WithBurst(10),  // burst of 10
-)
-
-for _, patient := range patients {
-    limiter.Wait() // blocks until slot available
-    
-    resp, err := ss.Post("Patient", patient)
-    if err != nil {
-        log.Printf("Error: %v", err)
-    }
-}
-```
-
----
-
-## Logging
-
-```go
-import "log/slog"
-
-slog.Info("FHIR API call",
-    "method", "POST",
-    "resource", "Patient",
-    "status", resp.GetHTTPStatus(),
-    "duration_ms", elapsed.Milliseconds(),
-)
+resp := ss.Post("Patient", patient)
 
 if !resp.IsSuccess() {
-    slog.Error("FHIR API error",
-        "resource", "Patient",
-        "errors", resp.GetErrorMessages(),
-    )
+	fmt.Println(resp.GetHttpCode())        // 400
+	for _, message := range resp.GetErrorMessages() {
+		fmt.Println(message)
+	}
 }
 ```
 
----
+`GetHttpCode()`, `GetBody()`, `GetContent()`, `IsSuccess()`, `IsError()`, `GetErrorMessages()`,
+`GetResourceId()`, `Get(resourceType)`.
 
-## Best Practices
+### Mengelompokkan galat
 
-1. **Always check `IsSuccess()`** — don't assume HTTP 200 means success
-2. **Extract RuleNumber** from error messages — match against Validation-Rule-Numbers page
-3. **Prerequisite chain** — build Organization → Location → Practitioner → Patient → Encounter → Clinical
-4. **Retry on 429/5xx** — never retry on 4xx client errors
-5. **Use RateLimiter** — prevent 429 by throttling proactively
-6. **Bundle transactions** — batch related resources in one request to reduce API calls
+```go
+import "github.com/ivanwilliammd/satusehat-integration-go/v4/src/queue"
+
+c := queue.Classify(resp.GetHttpCode(), resp.GetBody())
+
+c.Category    // queue.CatValidationError
+c.Retryable   // false
+c.Status      // status antrean yang berlaku
+c.Detail      // diambil dari issue FHIR, atau kalimat umum
+```
+
+`queue.Classify` menerima body sebagai argumen variadik opsional; `queue.ClassifyWithBody` adalah bentuk
+eksplisit bila body selalu ada.
+
+| Konstanta | HTTP | Arti | Tindakan |
+|---|---|---|---|
+| `queue.CatSuccess` | 2xx | Diterima | — |
+| `queue.CatInvalidRequest` | 400 | Permintaan cacat | Perbaiki payload |
+| `queue.CatUnauthorized` | 401 | Token kedaluwarsa/salah | `oauth2.RefreshToken()` |
+| `queue.CatForbidden` | 403 | Scope kurang | Periksa scope klien |
+| `queue.CatNotFound` | 404 | Resource tidak ada | Pastikan nomor IHS |
+| `queue.CatConflict` | 409 / 412 | Sudah ada, atau berubah | Baca ulang, lalu tentukan |
+| `queue.CatValidationError` | 422 | Ditolak per field | Perbaiki field yang disebut `Detail` |
+| `queue.CatRateLimited` | 429 | Terlalu banyak permintaan | Tunggu, lalu ulangi |
+| `queue.CatServerError` | 5xx | Gagal di sisi server | Ulangi dengan backoff |
+| `queue.CatNetworkError` | timeout / 408 | Tidak ada jawaban | Ulangi |
+| `queue.CatUnexpected` | lain | Belum terklasifikasi | Catat body |
+
+Kedua ejaan tersedia — `CatSuccess` dan `CAT_SUCCESS` adalah konstanta string yang sama, dipertahankan agar
+kode hasil port dari PHP tetap bisa dikompilasi.
+
+### Membaca OperationOutcome sendiri
+
+```go
+for _, issue := range resp.GetBody()["issue"].([]any) {
+	m := issue.(map[string]any)
+	fmt.Println(m["severity"], m["code"])
+}
+```
+
+Jaga type assertion-nya: body yang bukan OperationOutcome tidak punya `issue` bertipe `[]any`, dan
+assertion tanpa penjaga akan panic — pakai `issues, ok := resp.GetBody()["issue"].([]any)`.
+
+### Nomor aturan
+
+```go
+import "github.com/ivanwilliammd/satusehat-integration-go/v4/src/ssresponse"
+
+verr := ssresponse.FromResponse(resp)
+verr.GetRuleNumbers()      // []int{10101}
+verr.GetAffectedPaths()    // []string{"Patient.identifier[0].value"}
+verr.IsDuplicate()
+verr.IsDateTimeError()
+verr.GetSummary()
+```
+
+Port ini mengambil nomor aturan dari teks pesan (`RuleNumber: <n>`), bukan dari katalog aturan, jadi
+`GetRuleInfo` hanya menjawab apa yang ada di respons itu sendiri. Katalognya ada di
+**Validation-Rule-Numbers**.
+
+### Kebijakan ulang yang tidak memperburuk keadaan
+
+- Ulangi hanya bila `c.Retryable` benar.
+- Hormati `Retry-After` pada 429, jangan tidur dengan durasi tetap.
+- Duplikat 409 adalah **sukses** bagi pengirim idempoten — baca resource yang sudah ada, jangan kirim
+  ulang.
