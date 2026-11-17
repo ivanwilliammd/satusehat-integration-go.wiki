@@ -1,195 +1,221 @@
-# Installation (Go)
+# Installation
+
+**Bahasa / Language:** [English](#english) · [Bahasa Indonesia](#bahasa-indonesia)
 
 ---
 
-## Requirements
+## English
 
-- **Go**: 1.21+
-- **Satu Sehat Account**: OAuth2 client credentials from [developer portal](https://satusehat.kemkes.go.id/platform/docs/id)
-- **Git**: For module fetching
-- **Network**: Outbound HTTPS (port 443) to Satu Sehat API endpoints
+### Requirements
 
----
+- **Go 1.21+** (`go.mod` declares `go 1.21`)
+- A SATUSEHAT developer account with OAuth2 client credentials
+- **No third-party dependencies.** The module requires nothing outside the standard library — `go.sum`
+  is empty, so `go get` pulls one module and no transitive graph.
 
-## Installation Steps
-
-### 1. Initialize Go module (if new project)
+### Install
 
 ```bash
-mkdir my-satusehat-app && cd my-satusehat-app
-go mod init my-satusehat-app
+go get github.com/ivanwilliammd/satusehat-integration-go/v4@v4.19.0
 ```
 
-### 2. Install the CLI
+The `/v4` is part of the module path, not a directory name. Importing without it fails with
+`module … found, but does not contain package`, which reads like a missing package and is really a missing
+version suffix.
 
-```bash
-go install github.com/ivanwilliammd/satusehat-integration-go/v4/cmd/satusehat@v4.11.2
-```
-
-### 3. Add as dependency in your project
-
-```bash
-go get github.com/ivanwilliammd/satusehat-integration-go/v4@v4.11.2
-```
-
-Update dependencies:
-
-```bash
-go mod tidy
-```
-
-### 3. Configure environment
-
-The library reads configuration from environment variables. Create a `.env` file or export them directly:
-
-```env
-# Environment: DEV (development), STAGING, or PROD (production)
-SATUSEHAT_ENV=DEV
-
-# OAuth2 credentials from Satu Sehat Developer Portal
-SATUSEHAT_CLIENT_ID=your_client_id_here
-SATUSEHAT_CLIENT_SECRET=your_client_secret_here
-
-# Your organization IHS number
-SATUSEHAT_ORGANIZATION_ID=your_org_ihs_number_here
-```
-
-In Go, use `os.Setenv` or `godotenv` to load `.env`:
-
-```go
-import (
-    "os"
-    "github.com/joho/godotenv"
-)
-
-func init() {
-    godotenv.Load() // loads .env file
-}
-```
-
-### 4. Alternative: structured config file
-
-Create `config/satusehat.go`:
-
-```go
-package config
-
-import "github.com/ivanwilliammd/satusehat-integration-go/src"
-
-type Config struct {
-    Environment    src.Environment
-    ClientID      string
-    ClientSecret   string
-    OrganizationID string
-    FHIRBaseURL   string
-}
-
-func New() *Config {
-    return &Config{
-        Environment:    src.EnvDEV, // or EnvStaging, EnvProd
-        ClientID:      os.Getenv("SATUSEHAT_CLIENT_ID"),
-        ClientSecret:  os.Getenv("SATUSEHAT_CLIENT_SECRET"),
-        OrganizationID: os.Getenv("SATUSEHAT_ORGANIZATION_ID"),
-        FHIRBaseURL:   "", // empty = auto-resolve from environment
-    }
-}
-```
-
----
-
-## Environment Variables Reference
-
-| Variable | Required | Values | Description |
-|----------|----------|--------|-------------|
-| `SATUSEHAT_ENV` | Yes | `DEV`, `STAGING`, `PROD` | API environment |
-| `SATUSEHAT_CLIENT_ID` | Yes | string | OAuth2 client ID |
-| `SATUSEHAT_CLIENT_SECRET` | Yes | string | OAuth2 client secret |
-| `SATUSEHAT_ORGANIZATION_ID` | Yes | IHS number | Your organization ID |
-| `SATUSEHAT_FHIR_BASE_URL` | No | URL | Override FHIR base URL |
-
----
-
-## Go Module Proxy
-
-The library is hosted on GitHub. Ensure your `go.mod` includes the proxy directive for reliable builds:
-
-```go
-module my-satusehat-app
-
-go 1.21
-
-require (
-    github.com/ivanwilliammd/satusehat-integration-go v1.0.0
-)
-
-replace github.com/ivanwilliammd/satusehat-integration-go => github.com/ivanwilliammd/satusehat-integration-go v1.0.0
-```
-
----
-
-## Verifying Installation
+### Verify before writing code
 
 ```go
 package main
 
 import (
-    "context"
-    "fmt"
-    ss "github.com/ivanwilliammd/satusehat-integration-go/src"
+	"fmt"
+
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/builder"
 )
 
 func main() {
-    ctx := context.Background()
-
-    client := ss.NewOAuth2Client()
-
-    fmt.Println("Organization ID:", client.OrganizationID())   // should print your org IHS
-    fmt.Println("FHIR Base URL:", client.FHIRBaseURL())         // should print FHIR base URL
-
-    token, err := client.Token(ctx)
-    if err != nil {
-        fmt.Println("Token error:", err)
-    } else {
-        fmt.Println("Token OK:", token != "")
-    }
+	p := builder.NewPatientBuilder().SetGender("male").Build()
+	fmt.Println(p["resourceType"], p["gender"])   // Patient male
 }
 ```
 
----
+```bash
+go run main.go
+```
 
-## Satu Sehat Developer Portal Setup
+If that prints `Patient male`, the module path, the version suffix and the package layout are all correct.
+
+### Configure
+
+```bash
+export SATUSEHAT_ENV=DEV
+export CLIENTID_DEV=your_client_id
+export CLIENTSECRET_DEV=your_client_secret
+export ORGID_DEV=your_organization_ihs_number
+```
+
+Or set them in code, which is what containers usually do:
+
+```go
+oauth2, err := ssrequest.NewOAuth2Client(ssrequest.OAuth2Config{
+	Env:            "DEV",
+	ClientID:       os.Getenv("SATUSEHAT_CLIENT_ID"),
+	ClientSecret:   os.Getenv("SATUSEHAT_CLIENT_SECRET"),
+	OrganizationID: os.Getenv("SATUSEHAT_ORGANIZATION_ID"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+Explicit fields win over the environment. `Env` accepts exactly `DEV`, `STG`, `PROD`; anything else returns
+an error instead of quietly pointing at DEV.
+
+### Base URL and endpoints
+
+```
+DEV   https://api-satusehat-dev.dto.kemkes.go.id
+STG   https://api-satusehat-stg.dto.kemkes.go.id
+PROD  https://api-satusehat.kemkes.go.id
+```
+
+Paths come from two more optional variables: `SATUSEHAT_AUTH_ENDPOINT` (default `/oauth2/v1`) and
+`SATUSEHAT_FHIR_ENDPOINT` (default `/fhir-r4/v1`). Override them only for a sandbox or a proxy with a
+different layout — `OAuth2Config.BaseURL`, `AuthEndpoint` and `FhirEndpoint` do the same in code.
+
+### Developer portal checklist
 
 1. Register at https://satusehat.kemkes.go.id/developer
-2. Create OAuth2 application (Web Application type)
+2. Create an OAuth2 application (Web Application)
 3. Generate client credentials
-4. Request scopes: `read:Patient`, `write:Patient`, `read:Encounter`, `write:Encounter`, etc.
-5. Register public key (required for JWT authentication)
-6. Whitelist your server IP in the developer portal
+4. Request scopes — `read:Patient`, `write:Patient`, `read:Encounter`, `write:Encounter`, …
+5. Register the public key (required for JWT authentication)
+6. Whitelist the server IP that will call the API
+
+### What gets installed
+
+```
+github.com/ivanwilliammd/satusehat-integration-go/v4
+  src/builder      141 builders
+  src/parser       142 parsers
+  src/datatype     33 data types + Ptr helper
+  src/ssrequest    OAuth2Client, SSRequest
+  src/ssresponse   SSResponse, SSValidationError
+  src/terminology  code systems and constants
+  src/queue        rate limiter, error classifier
+  src/r5           R5 mirror of the builders
+  src/conformance  R4 element guard
+```
+
+No binaries, no code generation step, no `go:generate`. `cmd/satusehat` is a small CLI that is built only
+if you ask for it.
 
 ---
 
-## Project Structure
+## Bahasa Indonesia
+
+### Kebutuhan
+
+- **Go 1.21+** (`go.mod` menyatakan `go 1.21`)
+- Akun SATUSEHAT developer dengan kredensial OAuth2
+- **Tanpa dependensi pihak ketiga.** Modul ini tidak butuh apa pun di luar pustaka standar — `go.sum`
+  kosong, jadi `go get` menarik satu modul tanpa graf transitif.
+
+### Pasang
+
+```bash
+go get github.com/ivanwilliammd/satusehat-integration-go/v4@v4.19.0
+```
+
+`/v4` adalah bagian dari path modul, bukan nama direktori. Mengimpor tanpa itu gagal dengan
+`module … found, but does not contain package`, yang terbaca seperti paket hilang padahal sebenarnya akhiran
+versi yang hilang.
+
+### Pastikan dulu sebelum menulis kode
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/ivanwilliammd/satusehat-integration-go/v4/src/builder"
+)
+
+func main() {
+	p := builder.NewPatientBuilder().SetGender("male").Build()
+	fmt.Println(p["resourceType"], p["gender"])   // Patient male
+}
+```
+
+```bash
+go run main.go
+```
+
+Kalau tercetak `Patient male`, path modul, akhiran versi, dan tata letak paket semuanya benar.
+
+### Konfigurasi
+
+```bash
+export SATUSEHAT_ENV=DEV
+export CLIENTID_DEV=your_client_id
+export CLIENTSECRET_DEV=your_client_secret
+export ORGID_DEV=your_organization_ihs_number
+```
+
+Atau isi di kode, seperti yang biasa dilakukan container:
+
+```go
+oauth2, err := ssrequest.NewOAuth2Client(ssrequest.OAuth2Config{
+	Env:            "DEV",
+	ClientID:       os.Getenv("SATUSEHAT_CLIENT_ID"),
+	ClientSecret:   os.Getenv("SATUSEHAT_CLIENT_SECRET"),
+	OrganizationID: os.Getenv("SATUSEHAT_ORGANIZATION_ID"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+Field eksplisit mengalahkan environment. `Env` hanya menerima `DEV`, `STG`, `PROD`; nilai lain
+mengembalikan galat, bukan diam-diam mengarah ke DEV.
+
+### Base URL dan endpoint
 
 ```
-my-satusehat-app/
-├── .env
-├── go.mod
-├── go.sum
-├── main.go
-└── config/
-    └── satusehat.go
+DEV   https://api-satusehat-dev.dto.kemkes.go.id
+STG   https://api-satusehat-stg.dto.kemkes.go.id
+PROD  https://api-satusehat.kemkes.go.id
 ```
 
----
+Path diambil dari dua variabel opsional lain: `SATUSEHAT_AUTH_ENDPOINT` (bawaan `/oauth2/v1`) dan
+`SATUSEHAT_FHIR_ENDPOINT` (bawaan `/fhir-r4/v1`). Timpa hanya untuk sandbox atau proxy dengan tata letak
+berbeda — `OAuth2Config.BaseURL`, `AuthEndpoint`, dan `FhirEndpoint` melakukan hal yang sama di kode.
 
-## Dependencies
+### Daftar periksa portal developer
 
-The library requires Go 1.21+ and uses only the Go standard library for core functionality. Optional dependencies (for convenience):
+1. Daftar di https://satusehat.kemkes.go.id/developer
+2. Buat aplikasi OAuth2 (Web Application)
+3. Buat kredensial klien
+4. Minta scope — `read:Patient`, `write:Patient`, `read:Encounter`, `write:Encounter`, …
+5. Daftarkan public key (wajib untuk autentikasi JWT)
+6. Whitelist IP server yang akan memanggil API
 
-| Package | Purpose | Import |
-|---------|---------|--------|
-| `github.com/joho/godotenv` | Load `.env` files | `godotenv.Load()` |
-| `github.com/google/uuid` | UUID generation | `github.com/google/uuid` |
-| `github.com/stretchr/testify` | Testing | `github.com/stretchr/testify` |
+### Apa yang terpasang
 
-The library itself has no mandatory external dependencies beyond Go standard library.
+```
+github.com/ivanwilliammd/satusehat-integration-go/v4
+  src/builder      141 builder
+  src/parser       142 parser
+  src/datatype     33 tipe data + helper Ptr
+  src/ssrequest    OAuth2Client, SSRequest
+  src/ssresponse   SSResponse, SSValidationError
+  src/terminology  code system dan konstanta
+  src/queue        rate limiter, error classifier
+  src/r5           cermin R5 untuk builder
+  src/conformance  penjaga elemen R4
+```
+
+Tanpa biner, tanpa langkah pembangkitan kode, tanpa `go:generate`. `cmd/satusehat` adalah CLI kecil yang
+hanya dibangun bila diminta.
