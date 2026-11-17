@@ -1,172 +1,219 @@
-# Validation Rule Numbers
+# Validation rule numbers
 
-Source: Dokumen Kamus Rule Number (Error Code).xlsx — Sheet: V2.0  
-Total entries: 657  
-Documentation: https://satusehat.kemkes.go.id/platform/docs/id/api-catalogue/validasi/list-response/
-
-Format: `RuleNumber | Path | Terminology | Description | Fix`
+**Bahasa / Language:** [English](#english) · [Bahasa Indonesia](#bahasa-indonesia)
 
 ---
 
-## Response Patterns from Satu Sehat API
+## English
 
-### 1. Found Duplicate Resource
-Payload sent multiple times. Rule: Payload request **TIDAK BOLEH** lebih dari satu kali.
+Source: `Dokumen Kamus Rule Number (Error Code).xlsx`, sheet **V2.0** — 657 entries.
+Reference: https://satusehat.kemkes.go.id/platform/docs/id/api-catalogue/validasi/list-response/
+
+A rule number is the only stable handle on a rejection: the HTTP status is almost always 400 and the
+message text changes between releases.
+
+### Common response patterns
+
+#### 1. Duplicate resource
+
 ```
-{
-  "resourceType": "OperationOutcome",
-  "issue": [{
-    "severity": "error",
-    "code": "duplicate",
-    "details": { "text": "Found duplicate resource: Encounter" }
-  }]
-}
+{"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"duplicate","details":{"text":"Found duplicate resource: Encounter"}}]}
 ```
-**Fix**: Check if resource already exists before posting. Use GET to check first.
 
-### 2. Code Not Found
-Code not in available terminology/valueset.
+**Fix:** check whether the resource already exists before posting.
+
+#### 2. Code not found
+
 ```
-{
-  "resourceType": "OperationOutcome",
-  "issue": [{
-    "severity": "error",
-    "code": "value",
-    "details": {
-      "text": "Code not found: 'xxx' in system: http://terminology.hl7.org/CodeSystem/v3-ActCode (RuleNumber: 10001)"
-    },
-    "expression": ["Encounter.class.code"]
-  }]
-}
+{"details":{"text":"Code not found: 'xxx' in system: http://terminology.hl7.org/CodeSystem/v3-ActCode (RuleNumber: 10001)"}}
 ```
-**Fix**: Use codesystem/valueset from SATUSEHAT/FHIR HL7 standards. Refer to Terminology page.
 
-### 3. Invalid DateTime Format
-Date not in allowed format `YYYY-MM-DDThh:mm:ss+00:00`. Use UTC +00 timezone.
-- WIB → subtract 7 hours
-- WITA → subtract 8 hours
-- WIT → subtract 9 hours
+**Fix:** use a code system or value set from SATUSEHAT / HL7 FHIR.
 
-### 4. Missing Required Field (RuleNumber: 1xxx)
+#### 3. Invalid date-time
+
+`YYYY-MM-DDThh:mm:ss+00:00`. UTC required: WIB minus 7 h, WITA minus 8 h, WIT minus 9 h.
+
+#### 4. Missing required field
+
 ```
-{
-  "issue": [{
-    "details": { "text": "Field 'identifier' is required (RuleNumber: 10303)" },
-    "expression": ["Patient.identifier"]
-  }]
-}
+{"details":{"text":"Field 'identifier' is required (RuleNumber: 10303)"}}
 ```
-**Fix**: Add the required field. Check FHIR-Resources page for mandatory fields per resource.
 
-### 5. Invalid Reference
-Reference does not exist in Satu Sehat platform.
+#### 5. Invalid reference
+
 ```
-{
-  "details": {
-    "text": "Reference 'Encounter/xxx' could not be resolved (RuleNumber: 10401)"
-  },
-  "expression": ["Observation.encounter"]
-}
+{"details":{"text":"Reference 'Encounter/xxx' could not be resolved (RuleNumber: 10401)"}}
 ```
-**Fix**: Ensure referenced resource exists and IHS number is correct.
 
-### 6. Invalid NIK
-NIK format or checksum validation failed.
+#### 6. Invalid NIK
+
 ```
-{
-  "details": {
-    "text": "NIK is not valid: 3312345678901234 (RuleNumber: 10101)"
-  }
-}
+{"details":{"text":"NIK is not valid: 3312345678901234 (RuleNumber: 10101)"}}
 ```
-**Fix**: Use valid 16-digit NIK. Last digit is checksum (mod 11).
 
-### 7. Invalid IHS Number
-IHS number format or existence check failed.
+**Fix:** a valid 16-digit NIK; the last digit is a mod-11 checksum.
+
+#### 7. Invalid IHS number
+
 ```
-{
-  "details": {
-    "text": "IHS Number not found: xxx (RuleNumber: 10402)"
-  }
-}
+{"details":{"text":"IHS Number not found: xxx (RuleNumber: 10402)"}}
 ```
-**Fix**: Use GET Patient/Practitioner/Organization first to obtain valid IHS number.
 
-### 8. Bundle Validation Error
-Transaction Bundle contains invalid entries.
-```
-{
-  "issue": [{
-    "severity": "error",
-    "details": {
-      "text": "Bundle.entry[0].resource.identifier[0].system: URL value 'http://sys-ids.kemkes.go.id/nik' does not resolve (RuleNumber: 20001)"
-    }
-  }]
-}
-```
-**Fix**: Ensure all references in Bundle exist. Process prerequisite resources first.
+### Ranges
 
----
+| Range | Category |
+|-------|----------|
+| 10xxx | Patient — NIK, identifier, demographics |
+| 11xxx | Practitioner — practitioner ID, specialty |
+| 12xxx | Organization — ID, type, structure |
+| 13xxx | Location — ID, status, managing organisation |
+| 14xxx | Encounter — class, status, patient reference |
+| 15xxx | Observation — code, value, effective date |
+| 16xxx | Condition — code, clinical status |
+| 17xxx | Procedure — KPTL code, status, performer |
+| 18xxx | MedicationRequest — KFA code, dosage |
+| 20xxx | Bundle — reference resolution, entry order |
+| 30xxx | Terminology — code validation against a value set |
 
-## Rule Number Ranges
+### Frequently seen numbers
 
-| Range | Category | Examples |
-|-------|----------|----------|
-| 10xxx | Patient | NIK validation, identifier, demographics |
-| 11xxx | Practitioner | Nakes ID, specialty, qualification |
-| 12xxx | Organization | Organization ID, type, structure |
-| 13xxx | Location | Location ID, status, managing org |
-| 14xxx | Encounter | Class, status, patient ref |
-| 15xxx | Observation | Code, value, effective date |
-| 16xxx | Condition | Code, clinical status, onset |
-| 17xxx | Procedure | Code (KPTL), status, performer |
-| 18xxx | MedicationRequest | Code (KFA), dosage, requester |
-| 20xxx | Bundle | Reference resolution, entry order |
-| 30xxx | Terminology | Code validation against valueset |
+| Rule | Path | Meaning | Fix |
+|---|---|---|---|
+| 10101 | Patient.identifier | Invalid NIK checksum | A valid 16-digit NIK |
+| 10103 | Patient.identifier | Missing NIK identifier | Add `https://fhir.kemkes.go.id/id/nik` |
+| 10201 | Practitioner.identifier | Invalid practitioner ID | A valid practitioner ID |
+| 10301 | Organization.identifier | Missing organisation ID | Add the organisation identifier |
+| 10401 | [resource].encounter | Encounter not found | Create the Encounter first |
+| 10402 | [resource].subject | Patient IHS not found | GET the Patient for a valid IHS |
+| 10501 | Observation.code | Code not in the value set | Use SATUSEHAT terminology |
+| 10601 | Condition.code | ICD-10 not found | A valid ICD-10 code |
+| 10701 | Procedure.code | KPTL not found | A valid KPTL code |
+| 10801 | Medication.code | KFA not found | A valid KFA code |
+| 20001 | Bundle.entry | Reference resolution failed | Send the referenced resource in the same Bundle |
 
----
-
-## Common Rule Numbers
-
-| RuleNumber | Path | Description | Fix |
-|-----------|------|-------------|-----|
-| 10101 | Patient.identifier | Invalid NIK checksum | Use valid 16-digit NIK |
-| 10103 | Patient.identifier | Missing NIK identifier | Add identifier with system `http://sys-ids.kemkes.go.id/nik` |
-| 10201 | Practitioner.identifier | Invalid Nakes ID | Use valid Nakes ID from SATUSEHAT |
-| 10301 | Organization.identifier | Missing Organization ID | Add identifier with org system |
-| 10401 | [resource].encounter | Encounter reference not found | Create Encounter first |
-| 10402 | [resource].subject | Patient IHS not found | Use valid Patient IHS |
-| 10501 | Observation.code | Code not in valueset | Use SATUSEHAT terminology |
-| 10502 | Observation.value | Invalid value format | Check Quantity/CodeableConcept format |
-| 10601 | Condition.code | ICD-10 code not found | Use valid ICD-10 from SATUSEHAT |
-| 10701 | Procedure.code | KPTL code not found | Use valid KPTL from SATUSEHAT |
-| 10801 | Medication.code | KFA code not found | Use valid KFA from SATUSEHAT |
-| 20001 | Bundle.entry | Reference resolution failed | Ensure referenced resources exist |
-
----
-
-## Validation in Go SDK
-
-Implement `Validate()` method on each builder that checks common rule numbers:
+### Reading them in Go
 
 ```go
-// Example: Patient validation
-func (b *PatientBuilder) Validate() []string {
-    var errors []string
-    
-    // NIK validation (16 digits, mod 11 checksum)
-    nik := b.GetNik()
-    if len(nik) != 16 {
-        errors = append(errors, "NIK must be 16 digits (RuleNumber: 10101)")
-    }
-    
-    // Date format validation
-    if !regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`).MatchString(b.GetBirthDate()) {
-        errors = append(errors, "Birth date must be YYYY-MM-DD format")
-    }
-    
-    return errors
-}
+import "github.com/ivanwilliammd/satusehat-integration-go/v4/src/ssresponse"
+
+verr := ssresponse.FromResponse(resp)
+
+verr.GetRuleNumbers()     // []int{10101, 10401} — unique, in order of appearance
+verr.GetAffectedPaths()   // []string{"Patient.identifier[0].value"}
+verr.IsDuplicate()
+verr.IsDateTimeError()
+verr.GetSummary()         // one human-readable line
 ```
 
-**Note**: Full 657-rule validation is available in the PHP `SSValidationError` class. Go/Node/Python SDKs currently validate basic format rules only. Full server-side validation response matching (RuleNumber → error message) is pending implementation.
+This port does not embed the catalogue: the numbers come from the response text, and `GetRuleInfo(n)`
+answers only for numbers that were present in that response. The table above and the spreadsheet behind it
+are the reference — check a new code number against it before mapping it to behaviour.
+
+---
+
+## Bahasa Indonesia
+
+Sumber: `Dokumen Kamus Rule Number (Error Code).xlsx`, sheet **V2.0** — 657 entri.
+Rujukan: https://satusehat.kemkes.go.id/platform/docs/id/api-catalogue/validasi/list-response/
+
+Nomor aturan adalah satu-satunya pegangan stabil pada penolakan: status HTTP hampir selalu 400 dan teks
+pesannya berubah antar-rilis.
+
+### Pola respons yang sering muncul
+
+#### 1. Resource duplikat
+
+```
+{"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"duplicate","details":{"text":"Found duplicate resource: Encounter"}}]}
+```
+
+**Perbaikan:** periksa apakah resource sudah ada sebelum mengirim.
+
+#### 2. Kode tidak ditemukan
+
+```
+{"details":{"text":"Code not found: 'xxx' in system: http://terminology.hl7.org/CodeSystem/v3-ActCode (RuleNumber: 10001)"}}
+```
+
+**Perbaikan:** pakai code system atau value set dari SATUSEHAT / HL7 FHIR.
+
+#### 3. Format tanggal-waktu salah
+
+`YYYY-MM-DDThh:mm:ss+00:00`. Wajib UTC: WIB dikurangi 7 jam, WITA 8 jam, WIT 9 jam.
+
+#### 4. Field wajib tidak ada
+
+```
+{"details":{"text":"Field 'identifier' is required (RuleNumber: 10303)"}}
+```
+
+#### 5. Referensi tidak sah
+
+```
+{"details":{"text":"Reference 'Encounter/xxx' could not be resolved (RuleNumber: 10401)"}}
+```
+
+#### 6. NIK tidak sah
+
+```
+{"details":{"text":"NIK is not valid: 3312345678901234 (RuleNumber: 10101)"}}
+```
+
+**Perbaikan:** NIK 16 digit yang sah; digit terakhir checksum mod-11.
+
+#### 7. IHS number tidak sah
+
+```
+{"details":{"text":"IHS Number not found: xxx (RuleNumber: 10402)"}}
+```
+
+### Rentang
+
+| Rentang | Kategori |
+|---------|----------|
+| 10xxx | Patient — NIK, identifier, demografi |
+| 11xxx | Practitioner — ID tenaga kesehatan, spesialisasi |
+| 12xxx | Organization — ID, tipe, struktur |
+| 13xxx | Location — ID, status, organisasi pengelola |
+| 14xxx | Encounter — class, status, referensi pasien |
+| 15xxx | Observation — kode, nilai, tanggal efektif |
+| 16xxx | Condition — kode, status klinis |
+| 17xxx | Procedure — kode KPTL, status, pelaksana |
+| 18xxx | MedicationRequest — kode KFA, dosis |
+| 20xxx | Bundle — resolusi referensi, urutan entri |
+| 30xxx | Terminology — validasi kode terhadap value set |
+
+### Nomor yang sering dijumpai
+
+| Aturan | Path | Arti | Perbaikan |
+|---|---|---|---|
+| 10101 | Patient.identifier | Checksum NIK tidak sah | NIK 16 digit yang sah |
+| 10103 | Patient.identifier | Identifier NIK tidak ada | Tambahkan `https://fhir.kemkes.go.id/id/nik` |
+| 10201 | Practitioner.identifier | ID tenaga kesehatan tidak sah | ID yang sah |
+| 10301 | Organization.identifier | ID organisasi tidak ada | Tambahkan identifier organisasi |
+| 10401 | [resource].encounter | Encounter tidak ditemukan | Buat Encounter dulu |
+| 10402 | [resource].subject | IHS pasien tidak ditemukan | GET Patient untuk IHS yang sah |
+| 10501 | Observation.code | Kode tidak ada di value set | Pakai terminologi SATUSEHAT |
+| 10601 | Condition.code | ICD-10 tidak ditemukan | Kode ICD-10 yang sah |
+| 10701 | Procedure.code | KPTL tidak ditemukan | Kode KPTL yang sah |
+| 10801 | Medication.code | KFA tidak ditemukan | Kode KFA yang sah |
+| 20001 | Bundle.entry | Resolusi referensi gagal | Kirim resource terkait dalam Bundle yang sama |
+
+### Membacanya di Go
+
+```go
+import "github.com/ivanwilliammd/satusehat-integration-go/v4/src/ssresponse"
+
+verr := ssresponse.FromResponse(resp)
+
+verr.GetRuleNumbers()     // []int{10101, 10401} — unik, sesuai urutan kemunculan
+verr.GetAffectedPaths()   // []string{"Patient.identifier[0].value"}
+verr.IsDuplicate()
+verr.IsDateTimeError()
+verr.GetSummary()         // satu baris yang bisa dibaca manusia
+```
+
+Port ini tidak menanam katalog: nomornya diambil dari teks respons, dan `GetRuleInfo(n)` hanya menjawab
+untuk nomor yang muncul di respons itu. Tabel di atas dan spreadsheet di baliknya adalah rujukannya —
+periksa nomor baru terhadap tabel itu sebelum memetakannya ke perilaku.
