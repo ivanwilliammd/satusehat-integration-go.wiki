@@ -81,3 +81,4 @@ Aturan yang berlaku di semua port:
 - [Parity](Parity) — capability table across the five SDKs / tabel kemampuan kelima SDK
 - [Installation](Installation) · [Usage](Usage) · [PayloadBuilder](PayloadBuilder)
 - [Error-Handling](Error-Handling) · [FHIR-Resources](FHIR-Resources) · [FHIR-DataTypes](FHIR-DataTypes) · [HL7v2](HL7v2)
+- [CDA](CDA)
